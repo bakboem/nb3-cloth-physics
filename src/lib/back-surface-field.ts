@@ -8,6 +8,18 @@ import {
   Vector3,
 } from 'three';
 
+/** Optional proportion-aware sampling bounds for {@link BackSurfaceField.fromHero}. */
+export interface BackSurfaceOptions {
+  heroHeight?: number;
+  excludeNodes?: Object3D[];
+  /** Explicit head/hair cutoff Y in root-local meters (overrides default `heroHeight * 0.745`). */
+  headCutoffY?: number;
+  /** Anatomical upper-torso half-width in meters; filters out outstretched T-pose arms. */
+  torsoHalfWidth?: number;
+  /** Anatomical collar height in meters; locates the arm exclusion band accurately. */
+  collarY?: number;
+}
+
 /**
  * 2.5D/3D back-surface heightfield sampled directly from a posed Three.js
  * `SkinnedMesh` (or static `Mesh`) in character-root local space.
@@ -20,10 +32,10 @@ import {
 export class BackSurfaceField {
   readonly nx = 24;
   readonly ny = 36;
-  readonly minX = -0.46;
-  readonly maxX = 0.46;
-  readonly minY = 0.04;
-  readonly maxY = 1.48;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
 
   /** Smoothed 3D back-drape depth grid (wraps forward outside body silhouette). */
   readonly drapeZ: Float32Array;
@@ -39,26 +51,39 @@ export class BackSurfaceField {
     colliderZ: Float32Array,
     spineZ: Float32Array,
     rowHalfW: Float32Array,
+    bounds: { minX: number; maxX: number; minY: number; maxY: number },
   ) {
     this.drapeZ = drapeZ;
     this.colliderZ = colliderZ;
     this.spineZ = spineZ;
     this.rowHalfW = rowHalfW;
+    this.minX = bounds.minX;
+    this.maxX = bounds.maxX;
+    this.minY = bounds.minY;
+    this.maxY = bounds.maxY;
   }
 
   /** Sample the posed 3D back surface of `heroModel` relative to `rootWorldMatrix`. */
   static fromHero(
     heroModel: Object3D,
     rootWorldMatrix: Matrix4,
-    heroHeight = 1.82,
-    excludeNodes: Object3D[] = [],
+    heroHeightOrOptions: number | BackSurfaceOptions = 1.82,
+    excludeNodesArg: Object3D[] = [],
   ): BackSurfaceField {
+    const opts: BackSurfaceOptions =
+      typeof heroHeightOrOptions === 'number'
+        ? { heroHeight: heroHeightOrOptions, excludeNodes: excludeNodesArg }
+        : heroHeightOrOptions;
+    const heroHeight = opts.heroHeight ?? 1.82;
+    const excludeNodes = opts.excludeNodes ?? excludeNodesArg;
+    const headCutoffY = opts.headCutoffY ?? heroHeight * 0.745;
+    const halfX = opts.torsoHalfWidth !== undefined ? Math.max(0.46, Math.min(0.95, opts.torsoHalfWidth * 1.55)) : 0.46;
     const nx = 24;
     const ny = 36;
-    const minX = -0.46;
-    const maxX = 0.46;
-    const minY = 0.04;
-    const maxY = 1.48;
+    const minX = -halfX;
+    const maxX = halfX;
+    const minY = Math.max(0.02, Math.min(0.04, heroHeight * 0.022));
+    const maxY = Math.max(1.48, headCutoffY + heroHeight * 0.06);
     const total = nx * ny;
     const INF = 10.0;
 
@@ -68,8 +93,10 @@ export class BackSurfaceField {
     const invRoot = new Matrix4().copy(rootWorldMatrix).invert();
     const v = new Vector3();
 
-    // Exclude protruding head/hair buns above ~74.5% of hero height
-    const headCutoffY = heroHeight * 0.745;
+    const armCutoffY = opts.collarY !== undefined ? opts.collarY - heroHeight * 0.06 : heroHeight * 0.6;
+    const lowerArmXLimit = opts.torsoHalfWidth !== undefined ? Math.max(0.24, opts.torsoHalfWidth * 1.12) : 0.31;
+    const tPoseArmXLimit = opts.torsoHalfWidth !== undefined ? Math.max(0.28, opts.torsoHalfWidth * 1.28) : Infinity;
+
     const isExcluded = (node: Object3D): boolean => {
       if (excludeNodes.length === 0) return false;
       for (let p: Object3D | null = node; p; p = p.parent) {
@@ -97,8 +124,9 @@ export class BackSurfaceField {
 
         if (v.y < minY || v.y > headCutoffY || v.x < minX || v.x > maxX) continue;
         if (v.z > 0.06) continue;
-        // Ignore outer hanging forearms/hands below shoulder band
-        if (v.y < heroHeight * 0.6 && Math.abs(v.x) > 0.31) continue;
+        // Ignore outstretched T-pose arms & outer hanging forearms/hands
+        if (Math.abs(v.x) > tPoseArmXLimit) continue;
+        if (v.y < armCutoffY && Math.abs(v.x) > lowerArmXLimit) continue;
 
         const ix = Math.max(0, Math.min(nx - 1, Math.floor(((v.x - minX) / (maxX - minX)) * nx)));
         const iy = Math.max(0, Math.min(ny - 1, Math.floor(((v.y - minY) / (maxY - minY)) * ny)));
@@ -111,6 +139,7 @@ export class BackSurfaceField {
     // 1) Center-spine Z and half-width per row
     const spineZ = new Float32Array(ny).fill(INF);
     const rowHalfW = new Float32Array(ny).fill(0.14);
+    const maxRowHalfCap = Math.max(0.32, halfX * 0.78);
     for (let iy = 0; iy < ny; iy++) {
       let bestZ = INF;
       let maxAbsX = 0;
@@ -122,7 +151,7 @@ export class BackSurfaceField {
         if (Math.abs(cx) <= 0.14 && rawZ[idx]! < bestZ) bestZ = rawZ[idx]!;
       }
       spineZ[iy] = bestZ;
-      if (maxAbsX > 0.06) rowHalfW[iy] = Math.min(0.32, maxAbsX);
+      if (maxAbsX > 0.06) rowHalfW[iy] = Math.min(maxRowHalfCap, maxAbsX);
     }
 
     let lastValid = -0.11;
@@ -228,7 +257,7 @@ export class BackSurfaceField {
       }
     }
 
-    return new BackSurfaceField(drapeZ, colliderZ, spineZ, rowHalfW);
+    return new BackSurfaceField(drapeZ, colliderZ, spineZ, rowHalfW, { minX, maxX, minY, maxY });
   }
 
   sampleDrapeZ(lx: number, ly: number): number {

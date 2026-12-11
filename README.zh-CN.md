@@ -29,9 +29,11 @@
 - **真实武器背负挂载**：
   - 支持在 `mixamorigSpine2` 骨骼挂载真实武器资产（战士细柄战斧 `leg_axe_1.glb`、精灵长弓 `leg_ranger_1.glb` 及程序化弓弦），并提供右侧面板 **武器背负** 实时开关。
   - 采样背部曲面时自动排除已挂载武器子树（`excludeNodes`），确保披风始终紧贴角色背部且位于武器内侧。
+- **任意 FBX / GLB 模型直接导入与按身材比例自动接入披风（`body-proportions.ts`）**：
+  - 支持直接拖入或选择任意 `.fbx`（二进制/ASCII，支持内嵌贴图或同批拖入外部贴图）及 `.glb` / `.gltf` 角色模型；自动统一厘米/毫米/米单位缩放、原地播放内置动画、自动识别朝向（并提供一键 **翻转朝向 180°**）。
+  - 自动兼容 **Mixamo、UE4/UE5、Unity Humanoid、3ds Max Biped、Blender Rigify、VRM 及无骨骼静态网格**，即使 T-Pose 张臂也能准确测量肩宽、领口高度与胸背厚度，按写实/标准/Q版/宽肩体型自动缩放披风宽高、飘带间距、背环尺寸与背部碰撞采样范围。
 - **零外网依赖的本地容器化演示（Docker & Vite）**：
-  - 内置离线 `public/draco/` 与 `public/basis/` WASM 解码器，完整支持 KTX2 / Meshopt / Draco 压缩的 `.glb` 模型加载。
-  - 支持 **BYO GLB**：直接将任意自有 `.glb` / `.gltf` 角色拖入 3D 舞台即可自动绑定试穿。
+  - 内置离线 `public/draco/` 与 `public/basis/` WASM 解码器，完整支持 KTX2 / Meshopt / Draco `.glb` 与 `FBXLoader` `.fbx` 模型加载。
 
 ---
 
@@ -71,12 +73,13 @@ nb3-cloth-physics/
 ├── src/
 │   ├── lib/
 │   │   ├── back-surface-field.ts  # 24×36 背部 3D 轮廓采样与 O(1) 碰撞场
+│   │   ├── body-proportions.ts    # 通用 FBX/GLB 骨骼与网格轮廓身材比例测量及披风自适应
 │   │   ├── verlet-cloth.ts        # 世界空间 Verlet 布料求解器（三类弹簧 + 贴背塑形）
 │   │   ├── nb3-hero-rig.ts        # 开箱即用 Three.js 三层物理套件（披风 + 飘带 + 背环）
 │   │   └── index.ts               # TypeScript 公共导出入口
-│   └── demo.ts                    # 交互式 3D 展台、武器背负挂载与 BYO GLB 拖入
+│   └── demo.ts                    # 交互式 3D 展台、武器背负挂载与 FBX/GLB 拖入试穿
 ├── tests/
-│   └── verlet-cloth.test.ts       # Node 原生单元测试（拓扑、锚定、防穿地、BackSurfaceField）
+│   └── verlet-cloth.test.ts       # Node 原生单元测试（布料、BackSurfaceField、身材比例与 FBX）
 ├── tools/
 │   └── compile_nb3_layers.py      # 离线 WebP 分层资产编译与 manifest 生成脚本
 ├── public/

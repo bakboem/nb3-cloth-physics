@@ -259,11 +259,15 @@
       </section>
 
       <section class="sec">
-        <div class="sec-title"><span>试穿你自己的 3D 模型</span><span>BYO GLB</span></div>
+        <div class="sec-title"><span>试穿你自己的 3D 模型</span><span>FBX / GLB</span></div>
         <label class="btn upload-label">
-          <span>+ 导入或拖入任意 .glb 角色测试</span>
-          <input id="glb-upload" type="file" accept=".glb,.gltf" hidden />
+          <span id="lbl-upload">+ 导入或拖入任意 .fbx / .glb 角色（自动适配身材比例）</span>
+          <input id="glb-upload" type="file" accept=".fbx,.glb,.gltf,.png,.jpg,.jpeg,.webp" multiple hidden />
         </label>
+        <div id="custom-controls" style="display:none; margin-top:8px; gap:6px; flex-direction:column;">
+          <div id="custom-props-badge" class="note-box" style="margin:0; font-size:11px;"></div>
+          <button id="btn-flip-custom" class="btn" style="width:100%;">翻转角色朝向 180°（背/面切换）</button>
+        </div>
       </section>
 
       <section class="sec">

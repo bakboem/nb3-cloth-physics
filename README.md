@@ -30,9 +30,11 @@ The animated preview plays directly in this README. [Watch or download the full 
 - **Back-Slung Hero Weapon Mounting**:
   - Mounts real hero weapons on `mixamorigSpine2` (Warrior thin-handle battleaxe `leg_axe_1.glb`; Elf longbow `leg_ranger_1.glb` with procedural rest bowstring) with a live **Back Weapon** toggle.
   - Excludes mounted weapon subtrees from `BackSurfaceField` sampling (`excludeNodes`) so the cloak always hugs the character's back underneath the weapon.
+- **Universal FBX / GLB / GLTF Loading & Automatic Body-Proportion Fitting (`body-proportions.ts`)**:
+  - Drop or import any `.fbx` (binary or ASCII, with embedded or companion external textures) or `.glb` / `.gltf` character — centimeter/millimeter/meter scales are auto-normalized, embedded walk/idle clips play in-place, and backwards (`-Z`) models auto-orient (plus a 1-click **Flip 180°** button).
+  - Automatically measures body proportions across **Mixamo, UE4/UE5, Unity Humanoid, 3ds Max Biped, Blender Rigify, VRM, and unrigged static meshes** (immune to T-pose outstretched arms) to scale cloak width, cloak length, collar height, ribbon spread, back-halo size, and `BackSurfaceField` bounds to match realistic, stylized, chibi, or bulky body types.
 - **Zero-CDN Offline Local Demo (Docker & Vite)**:
-  - Bundles offline `public/draco/` and `public/basis/` WASM decoders for KTX2/Meshopt/Draco `.glb` loading without external CDNs.
-  - Supports **BYO GLB**: drag and drop any custom `.glb` / `.gltf` character directly onto the 3D stage to auto-bind and test.
+  - Bundles offline `public/draco/` and `public/basis/` WASM decoders for KTX2/Meshopt/Draco `.glb` and `FBXLoader` `.fbx` loading without external CDNs.
 
 ---
 
@@ -74,12 +76,13 @@ nb3-cloth-physics/
 ├── src/
 │   ├── lib/
 │   │   ├── back-surface-field.ts  # 24×36 posed SkinnedMesh back-surface sampler & O(1) collider
+│   │   ├── body-proportions.ts    # Universal FBX/GLB skeleton & silhouette proportion fitting
 │   │   ├── verlet-cloth.ts        # World-space Verlet solver (structural/shear/bend + back conforming)
 │   │   ├── nb3-hero-rig.ts        # Drop-in 3-layer Three.js rig (cloak + ribbons + 360° halo)
 │   │   └── index.ts               # Public TypeScript exports
-│   └── demo.ts                    # Interactive 3D playground, weapon mounting & BYO GLB drop-in
+│   └── demo.ts                    # Interactive 3D playground, weapon mounting & FBX/GLB drop-in
 ├── tests/
-│   └── verlet-cloth.test.ts       # Node built-in unit tests (topology, pinning, floor/torso, BackSurfaceField)
+│   └── verlet-cloth.test.ts       # Node built-in unit tests (Verlet, BackSurfaceField, proportions, FBX)
 ├── tools/
 │   └── compile_nb3_layers.py      # Offline WebP layer compiler & manifest generator
 ├── public/

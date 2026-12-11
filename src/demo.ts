@@ -11,6 +11,7 @@ import {
   DoubleSide,
   Group,
   HemisphereLight,
+  LoadingManager,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -26,10 +27,22 @@ import {
   WebGLRenderer,
 } from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { createNB3HeroRig, loadNB3Texture, type ClothPhysicsSettings, type NB3HeroRig } from './lib';
+import {
+  autoOrientCharacter,
+  computeProportionalRigLayout,
+  createNB3HeroRig,
+  loadNB3Texture,
+  measureBodyProportions,
+  measurePosedBounds,
+  normalizeHeroModel,
+  type BodyProportions,
+  type ClothPhysicsSettings,
+  type NB3HeroRig,
+} from './lib';
 
 interface DemoWeaponSpec {
   model: string;
@@ -148,6 +161,11 @@ class NB3ClothPlayground {
   #gltfCache = new Map<string, Promise<GLTF>>();
   #idleGlb: GLTF | null = null;
   #customHero: Object3D | null = null;
+  #customHeroName = '';
+  #customHeroFormat: 'FBX' | 'GLB' = 'GLB';
+  #customAnimations: AnimationClip[] = [];
+  #customBlobUrls: string[] = [];
+  #rebuildSeq = 0;
 
   #curHero: Object3D | null = null;
   #curRig: NB3HeroRig | null = null;
@@ -223,6 +241,10 @@ class NB3ClothPlayground {
     const key = new DirectionalLight(0xfff1dc, 1.45);
     key.position.set(2.4, 4.0, 3.2);
     this.#scene.add(key);
+
+    const rim = new DirectionalLight(0xdbeafe, 0.85);
+    rim.position.set(-2.2, 2.8, -3.4);
+    this.#scene.add(rim);
 
     const floor = new Mesh(
       new CircleGeometry(1.45, 48),
@@ -313,6 +335,7 @@ class NB3ClothPlayground {
   async selectHero(idx: number, keepPack = false): Promise<void> {
     this.#activeHeroIdx = idx;
     this.#customHero = null;
+    this.#customAnimations = [];
     const heroSpec = this.#manifest.heroes[idx]!;
     if (!keepPack) this.#activePackId = heroSpec.defaultPack;
     await this.#rebuildStage();
@@ -357,7 +380,32 @@ class NB3ClothPlayground {
     bow.add(str);
   }
 
+  #stabilizeClipInPlace(raw: AnimationClip, rawHeight: number): AnimationClip {
+    const clip = raw.clone();
+    const threshold = Math.max(0.35, rawHeight * 0.25);
+    for (const track of clip.tracks) {
+      if (!track.name.endsWith('.position') || track.values.length < 6) continue;
+      const v = track.values;
+      const x0 = v[0]!;
+      const z0 = v[2]!;
+      let maxDrift = 0;
+      for (let i = 0; i < v.length; i += 3) {
+        const d = Math.hypot(v[i]! - x0, v[i + 2]! - z0);
+        if (d > maxDrift) maxDrift = d;
+      }
+      // Keep vertical breathing/bounce (Y), pin horizontal root-motion walk/run drift in place
+      if (maxDrift > threshold) {
+        for (let i = 0; i < v.length; i += 3) {
+          v[i] = x0;
+          v[i + 2] = z0;
+        }
+      }
+    }
+    return clip;
+  }
+
   async #rebuildStage(): Promise<void> {
+    const seq = ++this.#rebuildSeq;
     const heroSpec = this.#manifest.heroes[this.#activeHeroIdx]!;
     const packSpec = this.#manifest.packs.find((p) => p.id === this.#activePackId) ?? this.#manifest.packs[0]!;
 
@@ -378,11 +426,25 @@ class NB3ClothPlayground {
     this.#mixer = null;
 
     let heroObj: Object3D;
+    let customProps: BodyProportions | null = null;
     if (this.#customHero) {
       heroObj = this.#customHero;
       this.#pivot.add(heroObj);
+      if (this.#customAnimations.length > 0) {
+        const raw = this.#customAnimations.find((a) => a.tracks.length > 0) ?? this.#customAnimations[0]!;
+        const rawBounds = measurePosedBounds(heroObj);
+        const rawLocalHeight = Math.max(0.5, (rawBounds.maxY - rawBounds.minY) / Math.max(1e-4, heroObj.scale.y));
+        const clip = this.#stabilizeClipInPlace(raw, rawLocalHeight);
+        this.#mixer = new AnimationMixer(heroObj);
+        this.#mixer.clipAction(clip).play();
+        this.#mixer.setTime(0);
+      }
+      normalizeHeroModel(heroObj, 1.82, true, 0.012);
+      this.#pivot.updateMatrixWorld(true);
+      customProps = measureBodyProportions(heroObj, this.#pivot.matrixWorld);
     } else if (heroSpec.model) {
       const gltf = await this.#loadGltf(heroSpec.model);
+      if (seq !== this.#rebuildSeq) return;
       heroObj = gltf.scene;
       this.#pivot.add(heroObj);
       if (heroSpec.clipName && this.#idleGlb) {
@@ -407,6 +469,7 @@ class NB3ClothPlayground {
     if (this.#showWeapons && !this.#customHero && heroSpec.weapon) {
       const wSpec = heroSpec.weapon;
       const wGltf = await this.#loadGltf(wSpec.model).catch(() => null);
+      if (seq !== this.#rebuildSeq) return;
       const bone =
         heroObj.getObjectByName(wSpec.bone) ??
         heroObj.getObjectByName(wSpec.bone.replace(/^mixamorig/, 'mixamorig:'));
@@ -422,31 +485,65 @@ class NB3ClothPlayground {
     }
 
     const segments: [number, number] = this.#combatLod ? [8, 10] : [14, 18];
+    const layout = customProps ? computeProportionalRigLayout(customProps) : null;
     const rig = await createNB3HeroRig({
-      id: `${heroSpec.id}_${packSpec.id}`,
+      id: `${this.#customHero ? 'custom' : heroSpec.id}_${packSpec.id}`,
       accent: packSpec.accent,
-      cloakScale: heroSpec.cloakScale,
-      cloakOffset: heroSpec.cloakOffset,
-      haloScale: heroSpec.haloScale,
-      haloOffset: heroSpec.haloOffset,
+      cloakScale: layout ? layout.cloakScale : heroSpec.cloakScale,
+      cloakOffset: layout ? layout.cloakOffset : heroSpec.cloakOffset,
+      haloScale: layout ? layout.haloScale : heroSpec.haloScale,
+      haloOffset: layout ? layout.haloOffset : heroSpec.haloOffset,
       haloSpeed: packSpec.haloSpeed,
       clothWeight: packSpec.clothWeight,
-      ribbonSpreadX: heroSpec.ribbonSpreadX,
+      ...(layout ? { ribbonScale: layout.ribbonScale } : {}),
+      ribbonSpreadX: layout ? layout.ribbonSpreadX : heroSpec.ribbonSpreadX,
       cloakSegments: segments,
       textures: packSpec.textures,
     });
+    if (seq !== this.#rebuildSeq) {
+      rig.dispose();
+      return;
+    }
     this.#pivot.add(rig.root);
-    rig.bindToHero(heroObj, { heroHeightMeters: 1.82, excludeNodes: this.#attachedWeapons });
+    if (layout) {
+      rig.bindToHero(heroObj, {
+        heroHeightMeters: layout.heroHeightMeters,
+        collarY: layout.collarY,
+        headCutoffY: layout.headCutoffY,
+        torsoHalfWidth: layout.torsoHalfWidth,
+        bodyRadius: layout.bodyRadius,
+        ...(layout.spineBoneName ? { spineBoneName: layout.spineBoneName } : {}),
+      });
+    } else {
+      rig.bindToHero(heroObj, { heroHeightMeters: 1.82, excludeNodes: this.#attachedWeapons });
+    }
     if (this.#settings.windStrength > 0.02) rig.triggerGust(0.32);
     this.#curRig = rig;
 
     const tel = rig.getTelemetry();
-    document.getElementById('hud-title')!.textContent = this.#customHero
-      ? `自定义 GLB 模型 × 「${packSpec.name}」`
-      : `${heroSpec.name} × 「${packSpec.name}」`;
-    document.getElementById('hud-sub')!.textContent = this.#customHero
-      ? '实时绑定 mixamorig:Spine2（自动回退中心锚点）与 3D Verlet 布料求解器'
-      : `${heroSpec.role} · 皮肤：${packSpec.enName}`;
+    const customCtrl = document.getElementById('custom-controls');
+    const customBadge = document.getElementById('custom-props-badge');
+    if (this.#customHero && customProps && layout) {
+      const archLabel: Record<BodyProportions['archetype'], string> = {
+        realistic: '写实高挑比例',
+        stylized: '标准游戏比例',
+        chibi: 'Q版/大头比例',
+        bulky: '宽肩厚甲比例',
+      };
+      const boneNote = customProps.spineBoneName ? `骨骼 ${customProps.spineBoneName}` : '静态网格轮廓适配';
+      document.getElementById('hud-title')!.textContent = `${this.#customHeroName} (${this.#customHeroFormat}) × 「${packSpec.name}」`;
+      document.getElementById('hud-sub')!.textContent =
+        `自动适配${archLabel[customProps.archetype]} · 肩宽 ${customProps.shoulderWidth.toFixed(2)}m · 领口 ${Math.round(customProps.collarRatio * 100)}% · 披风 ${layout.cloakScale[0].toFixed(2)}×${layout.cloakScale[1].toFixed(2)}m · ${boneNote}`;
+      if (customCtrl) customCtrl.style.display = 'flex';
+      if (customBadge) {
+        customBadge.textContent =
+          `已识别：${archLabel[customProps.archetype]}（${customProps.source === 'skeleton' ? '骨骼驱动' : '网格轮廓'}）· 肩宽 ${customProps.shoulderWidth.toFixed(2)}m · 领口 ${Math.round(customProps.collarRatio * 100)}% · 披风 ${layout.cloakScale[0].toFixed(2)}×${layout.cloakScale[1].toFixed(2)}m`;
+      }
+    } else {
+      document.getElementById('hud-title')!.textContent = `${heroSpec.name} × 「${packSpec.name}」`;
+      document.getElementById('hud-sub')!.textContent = `${heroSpec.role} · 皮肤：${packSpec.enName}`;
+      if (customCtrl) customCtrl.style.display = 'none';
+    }
     document.getElementById('stat-tris')!.textContent = tel.triangles.toLocaleString();
     document.getElementById('stat-springs')!.textContent = tel.springs.toLocaleString();
     document.getElementById('stat-lod')!.textContent = `${segments[0]}×${segments[1]}`;
@@ -477,24 +574,142 @@ class NB3ClothPlayground {
     });
   }
 
+  #cleanupFBXMaterials(root: Object3D, missingUrls: Set<string>): void {
+    const texSlots = [
+      'map',
+      'normalMap',
+      'bumpMap',
+      'specularMap',
+      'roughnessMap',
+      'metalnessMap',
+      'emissiveMap',
+      'alphaMap',
+      'aoMap',
+    ] as const;
+
+    const cleanOne = (mat: unknown) => {
+      if (!mat || typeof mat !== 'object') return;
+      const m = mat as Record<string, unknown>;
+      let strippedDiffuse = false;
+      for (const slot of texSlots) {
+        const tex = m[slot] as { image?: { src?: string }; source?: { data?: { src?: string } }; dispose?: () => void } | null | undefined;
+        if (!tex) continue;
+        const src = tex.image?.src ?? tex.source?.data?.src ?? '';
+        if (src && (missingUrls.has(src) || src.includes('data:image/gif;base64,R0lGODlhAQAB'))) {
+          tex.dispose?.();
+          m[slot] = null;
+          if (slot === 'map') strippedDiffuse = true;
+          m['needsUpdate'] = true;
+        }
+      }
+      // Avoid pitch-black fallback when an un-embedded FBX diffuse texture was stripped
+      if (strippedDiffuse && m['color'] instanceof Color && (m['color'] as Color).getHex() === 0x000000) {
+        (m['color'] as Color).setHex(0xb8c0cc);
+      }
+    };
+
+    root.traverse((node) => {
+      const mesh = node as Mesh;
+      if (!mesh.isMesh) return;
+      if ((mesh as SkinnedMesh).isSkinnedMesh) mesh.frustumCulled = false;
+      if (Array.isArray(mesh.material)) mesh.material.forEach(cleanOne);
+      else cleanOne(mesh.material);
+    });
+  }
+
   #bindDropUpload(stage: HTMLElement): void {
-    const loadFile = async (file: File) => {
-      const url = URL.createObjectURL(file);
+    const TINY_GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+
+    const loadFiles = async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList);
+      const modelFile = files.find((f) => /\.(fbx|glb|gltf)$/i.test(f.name));
+      if (!modelFile) return;
+
+      const lbl = document.getElementById('lbl-upload');
+      if (lbl) lbl.textContent = `正在解析 ${modelFile.name} ...`;
+
+      for (const oldUrl of this.#customBlobUrls) URL.revokeObjectURL(oldUrl);
+      this.#customBlobUrls = [];
+
+      // Map companion dropped textures / .bin files by lowercase basename
+      const companionUrls = new Map<string, string>();
+      for (const f of files) {
+        if (f === modelFile) continue;
+        const u = URL.createObjectURL(f);
+        this.#customBlobUrls.push(u);
+        companionUrls.set(f.name.toLowerCase(), u);
+      }
+
       try {
-        const gltf = await new Promise<GLTF>((res, rej) => this.#loader.load(url, res, undefined, rej));
-        this.#customHero = gltf.scene;
-        this.#normalizeModelHeight(this.#customHero, 1.82);
+        const isFbx = /\.fbx$/i.test(modelFile.name);
+        let obj: Object3D;
+        let animations: AnimationClip[] = [];
+
+        if (isFbx) {
+          const missingUrls = new Set<string>();
+          const manager = new LoadingManager();
+          manager.setURLModifier((url) => {
+            if (url.startsWith('blob:') || url.startsWith('data:')) return url;
+            const base = decodeURIComponent(url.split(/[\\/]/).pop() ?? '').toLowerCase();
+            const matched = companionUrls.get(base);
+            if (matched) return matched;
+            missingUrls.add(url);
+            return TINY_GIF;
+          });
+          const fbxLoader = new FBXLoader(manager);
+          const buffer = await modelFile.arrayBuffer();
+          const fbx = fbxLoader.parse(buffer, '');
+
+          // Strip embedded Blender/Maya lights & cameras so stage lighting stays clean
+          const toRemove: Object3D[] = [];
+          fbx.traverse((n) => {
+            const anyNode = n as { isLight?: boolean; isCamera?: boolean };
+            if (anyNode.isLight || anyNode.isCamera) toRemove.push(n);
+          });
+          for (const n of toRemove) n.removeFromParent();
+
+          this.#cleanupFBXMaterials(fbx, missingUrls);
+          obj = fbx;
+          animations = fbx.animations ?? [];
+        } else {
+          const url = URL.createObjectURL(modelFile);
+          this.#customBlobUrls.push(url);
+          const gltf = await new Promise<GLTF>((res, rej) => this.#loader.load(url, res, undefined, rej));
+          gltf.scene.traverse((n) => {
+            if ((n as SkinnedMesh).isSkinnedMesh) n.frustumCulled = false;
+          });
+          obj = gltf.scene;
+          animations = gltf.animations ?? [];
+        }
+
+        // Auto-orient facing (+Z front, -Z back) using skeleton toe/shoulder landmarks when available
+        autoOrientCharacter(obj);
+        normalizeHeroModel(obj, 1.82, true, 0.012);
+
+        this.#customHero = obj;
+        this.#customHeroName = modelFile.name.replace(/\.(fbx|glb|gltf)$/i, '');
+        this.#customHeroFormat = isFbx ? 'FBX' : 'GLB';
+        this.#customAnimations = animations;
         await this.#rebuildStage();
+      } catch (err) {
+        console.error('[nb3-cloth-physics] Failed to load custom model:', err);
+        document.getElementById('hud-sub')!.textContent = `模型解析失败：${err instanceof Error ? err.message : String(err)}`;
       } finally {
-        URL.revokeObjectURL(url);
+        if (lbl) lbl.textContent = '+ 导入或拖入任意 .fbx / .glb 角色（自动适配身材比例）';
       }
     };
 
     const input = document.getElementById('glb-upload') as HTMLInputElement;
     input.addEventListener('change', () => {
-      const f = input.files?.[0];
-      if (f) void loadFile(f);
+      if (input.files && input.files.length > 0) void loadFiles(input.files);
       input.value = '';
+    });
+
+    document.getElementById('btn-flip-custom')?.addEventListener('click', () => {
+      if (!this.#customHero) return;
+      this.#customHero.rotation.y += Math.PI;
+      this.#customHero.updateMatrixWorld(true);
+      void this.#rebuildStage();
     });
 
     stage.addEventListener('dragover', (e) => {
@@ -505,8 +720,9 @@ class NB3ClothPlayground {
     stage.addEventListener('drop', (e) => {
       e.preventDefault();
       stage.classList.remove('drop-active');
-      const f = e.dataTransfer?.files?.[0];
-      if (f && /\.(glb|gltf)$/i.test(f.name)) void loadFile(f);
+      if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+        void loadFiles(e.dataTransfer.files);
+      }
     });
   }
 

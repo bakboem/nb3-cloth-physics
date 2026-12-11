@@ -16,8 +16,9 @@ import {
   TextureLoader,
   Vector3,
 } from 'three';
-import { BackSurfaceField } from './back-surface-field';
-import { VerletClothSheet, type ClothPhysicsSettings } from './verlet-cloth';
+import { BackSurfaceField } from './back-surface-field.ts';
+import { findBestSpineBone } from './body-proportions.ts';
+import { VerletClothSheet, type ClothPhysicsSettings } from './verlet-cloth.ts';
 
 /** Visual & physical specification for a 3-layer NB3 character rig. */
 export interface NB3RigSpec {
@@ -35,6 +36,8 @@ export interface NB3RigSpec {
   haloSpeed: number;
   /** Relative cloth weight (`0.2..0.8`; higher = heavier leather/armor drape). */
   clothWeight: number;
+  /** Optional `[width, height]` of each shoulder streamer ribbon in meters (default `[0.15, 0.84]`). */
+  ribbonScale?: [number, number];
   /** Horizontal distance from spine center to left/right shoulder ribbons in meters. */
   ribbonSpreadX?: number;
   /** Optional grid resolution override for combat LOD (default `[14, 18]`). */
@@ -50,10 +53,18 @@ export interface NB3RigSpec {
 export interface NB3BindOptions {
   /** Normalized character visual height in meters (default `1.82`). */
   heroHeightMeters?: number;
-  /** Preferred spine/upper-back bone name to follow (defaults to Mixamo `mixamorig:Spine2`). */
+  /** Preferred spine/upper-back bone name to follow (auto-detects Mixamo, UE, Unity, Biped, Rigify, VRM). */
   spineBoneName?: string;
   /** Optional attached weapon/prop subtrees to exclude from back-surface sampling so the cloak hugs the body underneath them. */
   excludeNodes?: Object3D[];
+  /** Optional explicit anatomical collar height in root-local meters (from `computeProportionalRigLayout`). */
+  collarY?: number;
+  /** Optional explicit head cutoff height in root-local meters for `BackSurfaceField`. */
+  headCutoffY?: number;
+  /** Optional anatomical upper-torso half-width in meters to exclude T-pose arms in `BackSurfaceField`. */
+  torsoHalfWidth?: number;
+  /** Optional body fallback cylinder radius in meters (from `computeProportionalRigLayout`). */
+  bodyRadius?: number;
 }
 
 /**
@@ -82,6 +93,8 @@ export class NB3HeroRig {
   #haloAngle = 0;
   #simTime = 0;
   #baseCollarY = 1.05;
+  #resolvedCollarY = 1.35;
+  #resolvedSpreadX = 0.22;
   #bodyRadius = 0.2;
   #anchorBaseZ = -0.12;
   #spineBone: Object3D | null = null;
@@ -93,11 +106,12 @@ export class NB3HeroRig {
   readonly #bodyCenter = new Vector3();
   readonly #anchorMat = new Matrix4();
 
-  constructor(spec: NB3RigSpec, textures: { cloak: Texture; halo: Texture; ribbon: Texture }) {
+  constructor(spec: NB3RigSpec, textures: { cloak: Texture | null; halo: Texture | null; ribbon: Texture | null }) {
     this.spec = spec;
     this.root.name = `nb3_rig_${spec.id}`;
 
     const [cloakCols, cloakRows] = spec.cloakSegments ?? [14, 18];
+    const [ribW, ribH] = spec.ribbonScale ?? [0.15, 0.84];
 
     // Layer 1: 3D Verlet Cloak
     this.#cloak = new VerletClothSheet({
@@ -116,8 +130,8 @@ export class NB3HeroRig {
     // Layer 3: Twin Shoulder Streamer Ribbons (pinRows: 2 gives natural downward shoulder tangent so ribbons never flip over the head)
     this.#ribbonL = new VerletClothSheet({
       texture: textures.ribbon,
-      width: 0.15,
-      height: 0.84,
+      width: ribW,
+      height: ribH,
       cols: 4,
       rows: 12,
       curveDepth: 0.012,
@@ -127,8 +141,8 @@ export class NB3HeroRig {
     });
     this.#ribbonR = new VerletClothSheet({
       texture: textures.ribbon,
-      width: 0.15,
-      height: 0.84,
+      width: ribW,
+      height: ribH,
       cols: 4,
       rows: 12,
       curveDepth: 0.012,
@@ -148,7 +162,7 @@ export class NB3HeroRig {
     // Layer 2: 360° Gyro Back-Halo Ring
     const haloGeo = new PlaneGeometry(spec.haloScale, spec.haloScale, 10, 10);
     const haloMat = new MeshBasicMaterial({
-      map: textures.halo,
+      ...(textures.halo ? { map: textures.halo } : { color: new Color(spec.accent) }),
       transparent: true,
       alphaTest: 0.03,
       side: DoubleSide,
@@ -181,6 +195,11 @@ export class NB3HeroRig {
     this.root.add(this.#haloGroup);
   }
 
+  /** Access the latest sampled `BackSurfaceField` after `bindToHero()`. */
+  get backField(): BackSurfaceField | null {
+    return this.#backField;
+  }
+
   /**
    * Bind this rig to an existing scaled Three.js hero model:
    * 1. Records baseline spine coordinates so breathing/sway applies purely as delta (zero drift);
@@ -192,15 +211,7 @@ export class NB3HeroRig {
     this.root.updateMatrixWorld(true);
     heroModel.updateMatrixWorld(true);
 
-    this.#spineBone =
-      (options.spineBoneName ? heroModel.getObjectByName(options.spineBoneName) : null) ??
-      heroModel.getObjectByName('mixamorigSpine2') ??
-      heroModel.getObjectByName('mixamorig:Spine2') ??
-      heroModel.getObjectByName('mixamorigSpine1') ??
-      heroModel.getObjectByName('mixamorig:Spine1') ??
-      heroModel.getObjectByName('mixamorigNeck') ??
-      heroModel.getObjectByName('mixamorig:Neck') ??
-      null;
+    this.#spineBone = findBestSpineBone(heroModel, options.spineBoneName);
 
     this.#hasBindSpine = false;
     if (this.#spineBone) {
@@ -211,21 +222,31 @@ export class NB3HeroRig {
     }
 
     this.#baseCollarY = heroHeightMeters * 0.575;
-    this.#bodyRadius = Math.max(0.095, Math.min(Math.abs(this.spec.cloakOffset[2]) - 0.01, heroHeightMeters * 0.132));
+    this.#bodyRadius =
+      options.bodyRadius ??
+      Math.max(0.095, Math.min(Math.abs(this.spec.cloakOffset[2]) - 0.01, heroHeightMeters * 0.132));
 
-    this.#backField = BackSurfaceField.fromHero(
-      heroModel,
-      this.root.matrixWorld,
-      heroHeightMeters,
-      options.excludeNodes ?? [],
-    );
     const [cx, cy] = this.spec.cloakOffset;
-    const collarY = this.#baseCollarY + cy;
+    const collarY = options.collarY ?? this.#baseCollarY + cy;
+    this.#resolvedCollarY = collarY;
+
+    this.#backField = BackSurfaceField.fromHero(heroModel, this.root.matrixWorld, {
+      heroHeight: heroHeightMeters,
+      excludeNodes: options.excludeNodes ?? [],
+      ...(options.headCutoffY !== undefined ? { headCutoffY: options.headCutoffY } : {}),
+      ...(options.torsoHalfWidth !== undefined ? { torsoHalfWidth: options.torsoHalfWidth } : {}),
+      ...(options.collarY !== undefined ? { collarY: options.collarY } : {}),
+    });
+
     this.#anchorBaseZ = this.#backField.sampleSpineZ(collarY) - 0.005;
 
     this.#cloak.conformToBackSurface(this.#backField, cx, collarY, this.#anchorBaseZ, 0.068, 0.012);
-    const spreadX = Math.min(this.spec.ribbonSpreadX ?? 0.22, 0.22);
-    const ribY = collarY - 0.05;
+    const spreadX =
+      options.torsoHalfWidth !== undefined
+        ? Math.max(0.11, Math.min(0.32, this.spec.ribbonSpreadX ?? options.torsoHalfWidth * 0.82))
+        : Math.min(this.spec.ribbonSpreadX ?? 0.22, 0.22);
+    this.#resolvedSpreadX = spreadX;
+    const ribY = collarY - heroHeightMeters * 0.027;
     const ribZ = this.#anchorBaseZ - 0.014;
     this.#ribbonL.conformToBackSurface(this.#backField, cx - spreadX, ribY, ribZ, 0.02, 0.004);
     this.#ribbonR.conformToBackSurface(this.#backField, cx + spreadX, ribY, ribZ, 0.02, 0.004);
@@ -292,10 +313,10 @@ export class NB3HeroRig {
       deltaZ = this.#spineWorld.z - this.#bindSpineLocal.z;
     }
 
-    const [cx, cy] = this.spec.cloakOffset;
+    const [cx] = this.spec.cloakOffset;
     const [hx, hy] = this.spec.haloOffset;
-    const spreadX = Math.min(this.spec.ribbonSpreadX ?? 0.22, 0.22);
-    const collarY = this.#baseCollarY + cy + deltaY;
+    const spreadX = this.#resolvedSpreadX;
+    const collarY = this.#resolvedCollarY + deltaY;
     const baseZ = this.#anchorBaseZ;
 
     const cloakExplode = -explodeZ * 0.55;
@@ -304,8 +325,9 @@ export class NB3HeroRig {
 
     this.#cloakAnchor.position.set(cx + deltaX, collarY, baseZ + deltaZ + cloakExplode);
     const ribZ = baseZ - 0.014;
-    this.#ribbonLeftAnchor.position.set(cx - spreadX + deltaX, collarY - 0.05, ribZ + deltaZ + ribbonExplode);
-    this.#ribbonRightAnchor.position.set(cx + spreadX + deltaX, collarY - 0.05, ribZ + deltaZ + ribbonExplode);
+    const ribDropY = (this.#baseCollarY / 0.575) * 0.027;
+    this.#ribbonLeftAnchor.position.set(cx - spreadX + deltaX, collarY - ribDropY, ribZ + deltaZ + ribbonExplode);
+    this.#ribbonRightAnchor.position.set(cx + spreadX + deltaX, collarY - ribDropY, ribZ + deltaZ + ribbonExplode);
     this.#haloGroup.position.set(hx + deltaX, this.#baseCollarY + hy + deltaY, baseZ - 0.095 + deltaZ + haloExplode);
   }
 

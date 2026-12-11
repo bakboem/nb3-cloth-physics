@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BoxGeometry, Matrix4, Mesh, MeshBasicMaterial, Vector3 } from 'three';
+import { Bone, BoxGeometry, Group, Matrix4, Mesh, MeshBasicMaterial, Vector3 } from 'three';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { BackSurfaceField } from '../src/lib/back-surface-field.ts';
+import {
+  autoOrientCharacter,
+  computeProportionalRigLayout,
+  measureBodyProportions,
+  normalizeHeroModel,
+} from '../src/lib/body-proportions.ts';
+import { NB3HeroRig } from '../src/lib/nb3-hero-rig.ts';
 import { VerletClothSheet, type ClothPhysicsSettings } from '../src/lib/verlet-cloth.ts';
 
 const DEFAULT_SETTINGS: ClothPhysicsSettings = {
@@ -221,4 +229,229 @@ test('violent spin-whip flies out freely with inertia without inverting upside-d
   assert.ok(topY - hemY > 0.85, `cloth drapes smoothly back down after settling (drop=${(topY - hemY).toFixed(3)}m)`);
   sheet.dispose();
 });
+
+function buildSyntheticRiggedHero(opts: {
+  unitScale: number;
+  collarRatio: number;
+  shoulderWidth: number;
+  tPoseArms: boolean;
+  facingMinusZ?: boolean;
+  ueNaming?: boolean;
+}): Group {
+  const s = opts.unitScale; // e.g., 100 for centimeter FBX exports
+  const H = 1.82 * s;
+  const collarY = H * opts.collarRatio;
+  const sw = opts.shoulderWidth * s;
+  const group = new Group();
+  const mat = new MeshBasicMaterial();
+
+  // Legs + Torso + Head
+  const legs = new Mesh(new BoxGeometry(sw * 0.65, collarY * 0.56, 0.22 * s), mat);
+  legs.position.set(0, collarY * 0.28, 0);
+  const torso = new Mesh(new BoxGeometry(sw * 0.86, collarY * 0.44, 0.24 * s), mat);
+  torso.position.set(0, collarY * 0.78, 0);
+  const headH = H - collarY - 0.04 * s;
+  const head = new Mesh(new BoxGeometry(headH * 0.72, headH, headH * 0.78), mat);
+  head.position.set(0, collarY + 0.04 * s + headH * 0.5, 0);
+  group.add(legs, torso, head);
+
+  if (opts.tPoseArms) {
+    const arms = new Mesh(new BoxGeometry(H * 0.96, 0.1 * s, 0.1 * s), mat);
+    arms.position.set(0, collarY - 0.04 * s, 0);
+    group.add(arms);
+  }
+
+  // Humanoid skeleton bones (Mixamo or UE5 naming)
+  const hips = new Bone();
+  hips.name = opts.ueNaming ? 'pelvis' : 'mixamorigHips';
+  hips.position.set(0, collarY * 0.62, 0);
+
+  const spine = new Bone();
+  spine.name = opts.ueNaming ? 'spine_03' : 'mixamorigSpine2';
+  spine.position.set(0, collarY * 0.26, 0);
+  hips.add(spine);
+
+  const neck = new Bone();
+  neck.name = opts.ueNaming ? 'neck_01' : 'mixamorigNeck';
+  neck.position.set(0, collarY * 0.15, 0);
+  spine.add(neck);
+
+  const headBone = new Bone();
+  headBone.name = opts.ueNaming ? 'head' : 'mixamorigHead';
+  headBone.position.set(0, 0.08 * s, 0);
+  neck.add(headBone);
+
+  const lArm = new Bone();
+  lArm.name = opts.ueNaming ? 'upperarm_l' : 'mixamorigLeftArm';
+  lArm.position.set(sw * 0.42, collarY * 0.1, 0);
+  const rArm = new Bone();
+  rArm.name = opts.ueNaming ? 'upperarm_r' : 'mixamorigRightArm';
+  rArm.position.set(-sw * 0.42, collarY * 0.1, 0);
+  spine.add(lArm, rArm);
+
+  const lFoot = new Bone();
+  lFoot.name = opts.ueNaming ? 'foot_l' : 'mixamorigLeftFoot';
+  lFoot.position.set(0.1 * s, -collarY * 0.58, 0);
+  const lToe = new Bone();
+  lToe.name = opts.ueNaming ? 'ball_l' : 'mixamorigLeftToeBase';
+  lToe.position.set(0, -0.02 * s, 0.12 * s);
+  lFoot.add(lToe);
+  hips.add(lFoot);
+
+  group.add(hips);
+  if (opts.facingMinusZ) group.rotation.y = Math.PI;
+  group.updateMatrixWorld(true);
+  return group;
+}
+
+test('normalizes centimeter T-pose UE5/FBX skeleton and fits cloak proportionally without T-pose arm inflation', () => {
+  const pivot = new Group();
+  const hero = buildSyntheticRiggedHero({
+    unitScale: 100, // 182 cm FBX export
+    collarRatio: 0.815,
+    shoulderWidth: 0.43,
+    tPoseArms: true,
+    ueNaming: true,
+  });
+  pivot.add(hero);
+
+  normalizeHeroModel(hero, 1.82, true, 0.012);
+  pivot.updateMatrixWorld(true);
+  const props = measureBodyProportions(hero, pivot.matrixWorld);
+  const layout = computeProportionalRigLayout(props);
+
+  assert.equal(props.source, 'skeleton');
+  assert.equal(props.archetype, 'realistic');
+  assert.equal(props.spineBoneName, 'spine_03');
+  assert.ok(Math.abs(props.height - 1.82) < 0.02, `height normalized to 1.82m (got ${props.height.toFixed(3)}m)`);
+  assert.ok(props.collarRatio > 0.78 && props.collarRatio < 0.85, `realistic collarRatio (${props.collarRatio.toFixed(3)})`);
+  assert.ok(props.shoulderWidth > 0.36 && props.shoulderWidth < 0.52, `T-pose arms ignored (shoulderWidth=${props.shoulderWidth.toFixed(3)}m)`);
+  assert.ok(layout.cloakScale[0] < 1.05 && layout.cloakScale[1] > 1.2, `cloak fits tall human (${layout.cloakScale.join('x')})`);
+
+  const rig = new NB3HeroRig(
+    {
+      id: 'ue5_fbx_test',
+      accent: '#f26422',
+      cloakScale: layout.cloakScale,
+      cloakOffset: layout.cloakOffset,
+      haloScale: layout.haloScale,
+      haloOffset: layout.haloOffset,
+      haloSpeed: 0.2,
+      clothWeight: 0.5,
+      ribbonScale: layout.ribbonScale,
+      ribbonSpreadX: layout.ribbonSpreadX,
+      textures: { cloak: '', halo: '', ribbon: '' },
+    },
+    { cloak: null, halo: null, ribbon: null },
+  );
+  pivot.add(rig.root);
+  rig.bindToHero(hero, {
+    heroHeightMeters: layout.heroHeightMeters,
+    collarY: layout.collarY,
+    headCutoffY: layout.headCutoffY,
+    torsoHalfWidth: layout.torsoHalfWidth,
+    bodyRadius: layout.bodyRadius,
+    spineBoneName: layout.spineBoneName,
+  });
+
+  assert.ok(rig.backField !== null && rig.backField.maxY > 1.52, `BackSurfaceField expanded maxY=${rig.backField?.maxY.toFixed(2)}m for tall realistic hero`);
+  rig.triggerGust(1.0);
+  for (let i = 0; i < 15; i++) rig.update(1 / 60, DEFAULT_SETTINGS);
+  rig.dispose();
+});
+
+test('adapts cloak width, length, collar height, and ribbon spread across chibi vs bulky body archetypes', () => {
+  const pivotA = new Group();
+  const chibi = buildSyntheticRiggedHero({ unitScale: 1, collarRatio: 0.69, shoulderWidth: 0.36, tPoseArms: false });
+  pivotA.add(chibi);
+  normalizeHeroModel(chibi, 1.82, true, 0.012);
+  pivotA.updateMatrixWorld(true);
+  const chibiProps = measureBodyProportions(chibi, pivotA.matrixWorld);
+  const chibiLayout = computeProportionalRigLayout(chibiProps);
+
+  const pivotB = new Group();
+  const bulky = buildSyntheticRiggedHero({ unitScale: 1, collarRatio: 0.76, shoulderWidth: 0.62, tPoseArms: false });
+  pivotB.add(bulky);
+  normalizeHeroModel(bulky, 1.82, true, 0.012);
+  pivotB.updateMatrixWorld(true);
+  const bulkyProps = measureBodyProportions(bulky, pivotB.matrixWorld);
+  const bulkyLayout = computeProportionalRigLayout(bulkyProps);
+
+  assert.equal(chibiProps.archetype, 'chibi');
+  assert.equal(bulkyProps.archetype, 'bulky');
+  assert.ok(bulkyLayout.cloakScale[0] > chibiLayout.cloakScale[0] + 0.2, 'bulky character receives significantly wider cloak');
+  assert.ok(bulkyLayout.ribbonSpreadX > chibiLayout.ribbonSpreadX + 0.05, 'bulky character receives wider ribbon spread');
+  assert.ok(bulkyLayout.collarY > chibiLayout.collarY + 0.08, 'chibi character receives lower collar placement');
+  assert.ok(bulkyLayout.cloakScale[1] > chibiLayout.cloakScale[1] + 0.08, 'chibi character receives shorter cloak length so hem stays off floor');
+});
+
+test('autoOrientCharacter flips backwards (-Z) models to face +Z and leaves forward (+Z) models untouched', () => {
+  const backHero = buildSyntheticRiggedHero({ unitScale: 1, collarRatio: 0.8, shoulderWidth: 0.44, tPoseArms: false, facingMinusZ: true });
+  assert.equal(autoOrientCharacter(backHero), true, 'backwards model detected and flipped 180deg');
+  assert.equal(autoOrientCharacter(backHero), false, 'second call sees model already facing +Z');
+
+  const fwdHero = buildSyntheticRiggedHero({ unitScale: 1, collarRatio: 0.8, shoulderWidth: 0.44, tPoseArms: false, facingMinusZ: false });
+  assert.equal(autoOrientCharacter(fwdHero), false, 'forward-facing model left untouched');
+});
+
+test('FBXLoader parses an ASCII FBX character mesh, measures silhouette proportions, and binds NB3HeroRig cleanly', () => {
+  // Minimal valid Autodesk ASCII FBX 7.4 containing a centimeter-scale torso prism (40x180x24 cm)
+  const asciiFbx =
+    '; FBX 7.4.0 project file\n' +
+    '; ----------------------------------------------------\n'.repeat(5) +
+    'FBXHeaderExtension:  {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 7400\n}\n' +
+    'GlobalSettings:  {\n\tVersion: 1000\n\tProperties70:  {\n' +
+    '\t\tP: "UpAxis", "int", "Integer", "",1\n' +
+    '\t\tP: "UnitScaleFactor", "double", "Number", "",1\n\t}\n}\n' +
+    'Objects:  {\n' +
+    '\tGeometry: 1000, "Geometry::Body", "Mesh" {\n' +
+    '\t\tVertices: *24 {\n\t\t\ta: -20,0,-12,20,0,-12,20,180,-12,-20,180,-12,-20,0,12,20,0,12,20,180,12,-20,180,12\n\t\t}\n' +
+    '\t\tPolygonVertexIndex: *24 {\n\t\t\ta: 0,1,2,-4,4,5,6,-8,0,1,5,-5,2,3,7,-7,0,3,7,-5,1,2,6,-6\n\t\t}\n' +
+    '\t\tGeometryVersion: 124\n\t}\n' +
+    '\tModel: 2000, "Model::HeroMesh", "Mesh" {\n\t\tVersion: 232\n\t\tProperties70:  {\n' +
+    '\t\t\tP: "Lcl Translation", "Lcl Translation", "", "A",0,0,0\n\t\t}\n\t}\n}\n' +
+    'Connections:  {\n\tC: "OO",1000,2000\n\tC: "OO",2000,0\n}\n';
+  const loader = new FBXLoader();
+  const fbxBuffer = new TextEncoder().encode(asciiFbx).buffer;
+  const fbxGroup = loader.parse(fbxBuffer, '');
+  const pivot = new Group();
+  pivot.add(fbxGroup);
+
+  normalizeHeroModel(fbxGroup, 1.82, true, 0.012);
+  pivot.updateMatrixWorld(true);
+  const props = measureBodyProportions(fbxGroup, pivot.matrixWorld);
+  const layout = computeProportionalRigLayout(props);
+
+  assert.equal(props.source, 'silhouette');
+  assert.ok(Math.abs(props.height - 1.82) < 0.02, `FBX height normalized to 1.82m (got ${props.height.toFixed(3)}m)`);
+  assert.ok(props.shoulderWidth > 0.3 && props.shoulderWidth < 0.6, `FBX shoulderWidth measured (${props.shoulderWidth.toFixed(3)}m)`);
+
+  const rig = new NB3HeroRig(
+    {
+      id: 'ascii_fbx_test',
+      accent: '#f26422',
+      cloakScale: layout.cloakScale,
+      cloakOffset: layout.cloakOffset,
+      haloScale: layout.haloScale,
+      haloOffset: layout.haloOffset,
+      haloSpeed: 0.2,
+      clothWeight: 0.5,
+      ribbonScale: layout.ribbonScale,
+      ribbonSpreadX: layout.ribbonSpreadX,
+      textures: { cloak: '', halo: '', ribbon: '' },
+    },
+    { cloak: null, halo: null, ribbon: null },
+  );
+  pivot.add(rig.root);
+  rig.bindToHero(fbxGroup, {
+    heroHeightMeters: layout.heroHeightMeters,
+    collarY: layout.collarY,
+    headCutoffY: layout.headCutoffY,
+    torsoHalfWidth: layout.torsoHalfWidth,
+    bodyRadius: layout.bodyRadius,
+  });
+  for (let i = 0; i < 10; i++) rig.update(1 / 60, DEFAULT_SETTINGS);
+  rig.dispose();
+});
+
 
