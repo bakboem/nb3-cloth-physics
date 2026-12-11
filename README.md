@@ -13,9 +13,9 @@
 
 ## Demo Video
 
-[![Cloth physics demo: character cape and back-slung weapon](./docs/media/cloth-physics-demo.jpg)](./docs/media/cloth-physics-demo.mp4)
+[![Animated cloth physics preview: character cape and back-slung weapon](./docs/media/cloth-physics-preview.gif)](./docs/media/cloth-physics-demo.mp4)
 
-[Watch the demo video (MP4)](./docs/media/cloth-physics-demo.mp4) — Click the preview above to open the full recording.
+The animated preview plays directly in this README. [Watch or download the full 48-second video (MP4, 12 MB)](./docs/media/cloth-physics-demo.mp4).
 
 ## Core Highlights
 
