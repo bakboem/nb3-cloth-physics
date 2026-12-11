@@ -11,6 +11,12 @@
 
 ---
 
+## Demo Video
+
+[![Cloth physics demo: character cape and back-slung weapon](./docs/media/cloth-physics-demo.jpg)](./docs/media/cloth-physics-demo.mp4)
+
+[Watch the demo video (MP4)](./docs/media/cloth-physics-demo.mp4) — Click the preview above to open the full recording.
+
 ## Core Highlights
 
 - **Free-Inertia World-Space Verlet Physics (`VerletClothSheet`)**:
