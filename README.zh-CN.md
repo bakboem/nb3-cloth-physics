@@ -11,6 +11,12 @@
 
 ---
 
+## 演示视频
+
+[![布料物理演示：角色披风与背负武器](./docs/media/cloth-physics-demo.jpg)](./docs/media/cloth-physics-demo.mp4)
+
+[观看完整演示（MP4）](./docs/media/cloth-physics-demo.mp4) — 点击上方预览图打开完整录屏。
+
 ## 核心特性
 
 - **世界空间自由惯性 Verlet 求解器（`VerletClothSheet`）**：
