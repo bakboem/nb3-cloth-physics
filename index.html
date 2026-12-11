@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>nb3-cloth-physics · 3D Verlet 布料求解器 &amp; NB3 分层物理演示</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23161922' stroke='%23d4aa5a' stroke-width='2'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='700' font-size='11' fill='%23d4aa5a'%3ENB3%3C/text%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #0c0f15;
+      --panel: rgba(18, 22, 31, 0.9);
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #f0ece3;
+      --muted: #98a2b3;
+      --gold: #d9ae5c;
+      --accent: #f26422;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+      user-select: none;
+    }
+    .app {
+      display: grid;
+      grid-template-rows: 52px 1fr;
+      grid-template-columns: 1fr 316px;
+      width: 100%; height: 100%;
+    }
+    .topbar {
+      grid-column: 1 / -1;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 16px; gap: 12px;
+      background: rgba(11, 14, 20, 0.94);
+      border-bottom: 1px solid var(--border);
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14px; white-space: nowrap; }
+    .brand-badge {
+      padding: 3px 7px; border-radius: 6px;
+      background: linear-gradient(135deg, rgba(217, 174, 92, 0.22), rgba(242, 100, 34, 0.2));
+      border: 1px solid rgba(217, 174, 92, 0.45);
+      color: var(--gold); font-family: ui-monospace, monospace; font-size: 11px;
+    }
+    .hero-tabs { display: flex; align-items: center; gap: 6px; overflow-x: auto; }
+    .hero-tab {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 11px; border-radius: 8px;
+      background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border);
+      color: var(--muted); font-size: 12px; cursor: pointer; white-space: nowrap;
+      transition: all 0.16s ease;
+    }
+    .hero-tab:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.2); }
+    .hero-tab.active {
+      background: rgba(217, 174, 92, 0.16);
+      border-color: var(--accent); color: var(--text); font-weight: 600;
+    }
+    .tab-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .top-actions { display: flex; align-items: center; gap: 8px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 5px 11px; border-radius: 7px;
+      background: rgba(255, 255, 255, 0.05); border: 1px solid var(--border);
+      color: var(--text); font-size: 12px; cursor: pointer; white-space: nowrap;
+      text-decoration: none;
+    }
+    .btn:hover { background: rgba(255, 255, 255, 0.1); }
+    .btn-primary {
+      background: linear-gradient(135deg, #e0b45e, #c48e36);
+      border-color: rgba(255, 230, 170, 0.4);
+      color: #16130e; font-weight: 700;
+    }
+    .btn-primary:hover { filter: brightness(1.06); }
+
+    .stage {
+      position: relative; overflow: hidden;
+      background: radial-gradient(ellipse 75% 75% at 50% 45%, #1c2231 0%, #0e121a 68%, #090b10 100%);
+    }
+    .stage canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+    .stage canvas:active { cursor: grabbing; }
+    .stage.drop-active::after {
+      content: "松开鼠标即可加载自定义 .GLB 角色模型测试布料物理";
+      position: absolute; inset: 16px; border-radius: 14px;
+      border: 2px dashed var(--gold); background: rgba(12, 16, 24, 0.86);
+      display: grid; place-items: center; font-size: 16px; font-weight: 600; color: var(--gold);
+      pointer-events: none; z-index: 30;
+    }
+
+    .hud-top-left {
+      position: absolute; top: 14px; left: 16px; pointer-events: none;
+      background: rgba(11, 14, 20, 0.72); border: 1px solid var(--border);
+      border-radius: 10px; padding: 9px 13px; backdrop-filter: blur(8px);
+      max-width: 440px;
+    }
+    .hud-title { font-size: 15px; font-weight: 700; }
+    .hud-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+
+    .hud-stats {
+      position: absolute; top: 14px; right: 16px; pointer-events: none;
+      display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end;
+    }
+    .stat-pill {
+      background: rgba(11, 14, 20, 0.75); border: 1px solid var(--border);
+      border-radius: 7px; padding: 5px 9px;
+      font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted);
+    }
+    .stat-pill b { color: var(--text); font-weight: 600; margin-left: 3px; }
+
+    .hud-bottom {
+      position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; justify-content: center;
+      background: rgba(11, 14, 20, 0.82); border: 1px solid var(--border);
+      padding: 5px 8px; border-radius: 10px; backdrop-filter: blur(8px);
+      max-width: calc(100% - 20px); overflow-x: auto;
+    }
+    .hud-bottom .btn { padding: 4px 9px; font-size: 11.5px; }
+    .credit-badge {
+      position: absolute; bottom: 8px; left: 12px;
+      font-size: 10.5px; color: rgba(152, 162, 179, 0.82);
+      pointer-events: none;
+    }
+
+    .panel {
+      background: var(--panel); border-left: 1px solid var(--border);
+      padding: 13px; overflow-y: auto; display: flex; flex-direction: column; gap: 13px;
+    }
+    .sec { display: flex; flex-direction: column; gap: 7px; }
+    .sec-title {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--muted); display: flex; justify-content: space-between; align-items: center;
+      padding-bottom: 4px; border-bottom: 1px solid var(--border);
+    }
+    .pack-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+    .pack-btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 5px 8px; border-radius: 7px;
+      background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border);
+      color: var(--muted); font-size: 11.5px; cursor: pointer;
+    }
+    .pack-btn.active { background: rgba(217, 174, 92, 0.16); border-color: var(--accent); color: var(--text); font-weight: 600; }
+
+    .toggle-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .tg {
+      padding: 6px 9px; border-radius: 7px;
+      background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border);
+      color: var(--muted); font-size: 11.5px; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .tg.active {
+      background: rgba(45, 212, 191, 0.12); border-color: rgba(45, 212, 191, 0.45);
+      color: var(--text);
+    }
+    .tg .dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.2); }
+    .tg.active .dot { background: #2dd4bf; }
+
+    .sl-row { display: grid; grid-template-columns: 82px 1fr 40px; align-items: center; gap: 8px; font-size: 11.5px; }
+    .sl-row label { color: var(--muted); }
+    .sl-row input[type="range"] { width: 100%; accent-color: var(--gold); cursor: pointer; }
+    .sl-row span { font-family: ui-monospace, monospace; font-size: 11px; text-align: right; color: var(--text); }
+
+    .note-box {
+      font-size: 11px; line-height: 1.55; color: var(--muted);
+      background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border);
+      border-radius: 8px; padding: 9px 10px;
+    }
+    .note-box strong { color: var(--text); }
+    .note-box code {
+      font-family: ui-monospace, monospace; font-size: 10.5px;
+      background: rgba(255,255,255,0.06); padding: 1px 4px; border-radius: 4px; color: var(--gold);
+    }
+    .upload-label {
+      width: 100%; justify-content: center; border-style: dashed; border-color: rgba(217, 174, 92, 0.45);
+      color: var(--gold); padding: 7px 10px;
+    }
+    .loading-mask {
+      position: absolute; inset: 0; background: rgba(12, 15, 21, 0.85);
+      display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px;
+      z-index: 40; font-size: 13px; color: var(--gold);
+    }
+    .loading-mask.hidden { display: none; }
+
+    @media (max-width: 900px) {
+      .app { grid-template-columns: 1fr; grid-template-rows: 50px 58vh 1fr; }
+      .panel { border-left: none; border-top: 1px solid var(--border); }
+      .credit-badge { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-badge">NB3</span>
+        <span>nb3-cloth-physics · 3D Verlet 布料求解器</span>
+      </div>
+      <nav class="hero-tabs" id="hero-tabs"></nav>
+      <div class="top-actions">
+        <a class="btn" href="https://github.com/senk-io/nb3-cloth-physics" target="_blank" rel="noopener">GitHub 源码</a>
+      </div>
+    </header>
+
+    <main class="stage" id="stage">
+      <div class="loading-mask" id="loading-mask">
+        <div id="loading-text">正在初始化 Three.js 与 3D Verlet 布料求解器…</div>
+      </div>
+
+      <div class="hud-top-left">
+        <div class="hud-title" id="hud-title">战士 · 渊铸断角</div>
+        <div class="hud-sub" id="hud-sub">3D 世界空间 Verlet 弹簧布料求解器演示</div>
+      </div>
+
+      <div class="hud-stats">
+        <div class="stat-pill">CLOTH TRIS<b id="stat-tris">--</b></div>
+        <div class="stat-pill">SPRINGS<b id="stat-springs">--</b></div>
+        <div class="stat-pill">LOD<b id="stat-lod">14×18</b></div>
+        <div class="stat-pill"><b id="stat-fps">-- fps</b></div>
+      </div>
+
+      <div class="hud-bottom">
+        <button id="btn-gust" class="btn btn-primary">阵风冲击 (Space)</button>
+        <button id="btn-whip" class="btn">转身甩尾测试</button>
+        <button id="btn-view-front" class="btn">正面 3/4</button>
+        <button id="btn-view-side" class="btn">90° 侧面贴合</button>
+        <button id="btn-view-back" class="btn">背面赏披风</button>
+        <button id="btn-view-explode" class="btn">3D 分层拆解</button>
+      </div>
+
+      <div class="credit-badge">Solver Code: MIT License · Demo 3D Models (Warrior &amp; Elf) © senk-io (Demo Only)</div>
+    </main>
+
+    <aside class="panel">
+      <section class="sec">
+        <div class="sec-title"><span>NB3 分层披风皮肤（可跨角色混搭）</span><span>5 PACKS</span></div>
+        <div class="pack-grid" id="pack-grid"></div>
+      </section>
+
+      <section class="sec">
+        <div class="sec-title"><span>图层与求解器开关</span><span>SOLVER</span></div>
+        <div class="toggle-grid">
+          <button id="tg-cloak" class="tg active"><span>Verlet 披风</span><span class="dot"></span></button>
+          <button id="tg-weapon" class="tg active"><span>武器背负</span><span class="dot"></span></button>
+          <button id="tg-halo" class="tg active"><span>360° 背环</span><span class="dot"></span></button>
+          <button id="tg-ribbons" class="tg active"><span>双肩飘带</span><span class="dot"></span></button>
+          <button id="tg-wire" class="tg"><span>3D 弹簧线框</span><span class="dot"></span></button>
+          <button id="tg-collider" class="tg"><span>背部碰撞曲面</span><span class="dot"></span></button>
+          <button id="tg-spin" class="tg active" style="grid-column: 1 / -1;"><span>360° 自动旋转</span><span class="dot"></span></button>
+          <button id="tg-lod" class="tg" style="grid-column: 1 / -1;"><span>战斗轻量网格 LOD (8×10 vs 14×18)</span><span class="dot"></span></button>
+        </div>
+      </section>
+
+      <section class="sec">
+        <div class="sec-title"><span>Verlet 物理参数</span><span>LIVE</span></div>
+        <div class="sl-row"><label>风场强度</label><input id="sl-wind" type="range" min="0" max="160" value="18" /><span id="val-wind">18%</span></div>
+        <div class="sl-row"><label>风向角度</label><input id="sl-dir" type="range" min="-180" max="180" value="14" /><span id="val-dir">14°</span></div>
+        <div class="sl-row"><label>重力下垂</label><input id="sl-grav" type="range" min="0" max="140" value="65" /><span id="val-grav">0.65</span></div>
+        <div class="sl-row"><label>布料刚度</label><input id="sl-stiff" type="range" min="15" max="100" value="62" /><span id="val-stiff">62%</span></div>
+        <div class="sl-row"><label>Z 轴分层展开</label><input id="sl-explode" type="range" min="0" max="100" value="0" /><span id="val-explode">0%</span></div>
+      </section>
+
+      <section class="sec">
+        <div class="sec-title"><span>试穿你自己的 3D 模型</span><span>BYO GLB</span></div>
+        <label class="btn upload-label">
+          <span>+ 导入或拖入任意 .glb 角色测试</span>
+          <input id="glb-upload" type="file" accept=".glb,.gltf" hidden />
+        </label>
+      </section>
+
+      <section class="sec">
+        <div class="sec-title"><span>开源授权说明</span><span>LICENSE</span></div>
+        <div class="note-box">
+          • <strong>布料求解器源码</strong>（<code>src/lib/</code> &amp; <code>tools/</code>）：采用 <strong>MIT 协议</strong>完全开源，可直接集成到任意 Three.js 项目。<br/>
+          • <strong>演示资产归属</strong>：战士与精灵 3D 模型及配套 NB3 贴图<strong>版权归 senk-io 所属公司所有</strong>，仅作本开源项目效果演示，禁止商用或二次分发（详见 <code>ASSETS_LICENSE.md</code>）。
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <script type="module" src="/src/demo.ts"></script>
+</body>
+</html>

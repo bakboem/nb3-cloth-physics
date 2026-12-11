@@ -1,0 +1,136 @@
+{
+  "version": "1.0.0",
+  "spec": "NB3-CLOTH-PHYSICS-DEMO",
+  "heroes": [
+    {
+      "id": "warrior",
+      "name": "战士 · 渊铸断角",
+      "enName": "Warrior · Abyss Horn",
+      "role": "重甲近战体格演示（厚背甲 + 宽护肩）",
+      "model": "./assets/models/m3_mohawk_abyss_horn_bare.glb",
+      "clipName": "sheathed_idle__m3_mohawk",
+      "defaultPack": "abyss_horn",
+      "cloakScale": [1.08, 1.18],
+      "cloakOffset": [0.0, 0.32, -0.215],
+      "haloScale": 0.96,
+      "haloOffset": [0.0, 0.46, -0.3],
+      "ribbonSpreadX": 0.24,
+      "weapon": {
+        "model": "./assets/weapons/leg_axe_1.glb",
+        "bone": "mixamorigSpine2",
+        "position": [-0.20627, -0.02067, -0.14936],
+        "quaternion": [0.86065, 0.50824, -0.03087, 0.00361],
+        "scale": 0.67,
+        "addBowstring": false
+      }
+    },
+    {
+      "id": "elf",
+      "name": "精灵 · 逐月",
+      "enName": "Elf · Moon Chaser",
+      "role": "轻甲敏捷体格演示（修身肩胛 + 高机动）",
+      "model": "./assets/models/f2_cold_elf_moon_chaser_bare.glb",
+      "clipName": "sheathed_idle__f2_cold_elf",
+      "defaultPack": "moon_chaser",
+      "cloakScale": [1.04, 1.18],
+      "cloakOffset": [0.0, 0.26, -0.11],
+      "haloScale": 0.94,
+      "haloOffset": [0.0, 0.43, -0.22],
+      "ribbonSpreadX": 0.22,
+      "weapon": {
+        "model": "./assets/weapons/leg_ranger_1.glb",
+        "bone": "mixamorigSpine2",
+        "position": [0.01425, -0.13166, -0.13096],
+        "quaternion": [-0.01966, 0.01542, -0.86229, 0.5058],
+        "scale": 0.7,
+        "addBowstring": true
+      }
+    },
+    {
+      "id": "mannequin",
+      "name": "程序化人偶（零外部资产）",
+      "enName": "Procedural Dummy",
+      "role": "纯 Three.js 几何体演示（支持拖入任意自有 GLB）",
+      "model": null,
+      "clipName": null,
+      "defaultPack": "eclipse_oath",
+      "cloakScale": [1.06, 1.18],
+      "cloakOffset": [0.0, 0.28, -0.255],
+      "haloScale": 0.96,
+      "haloOffset": [0.0, 0.44, -0.35],
+      "ribbonSpreadX": 0.27
+    }
+  ],
+  "packs": [
+    {
+      "id": "abyss_horn",
+      "name": "渊铸断角",
+      "enName": "Volcanic Scale",
+      "accent": "#F26422",
+      "haloSpeed": 0.22,
+      "clothStiff": 0.62,
+      "clothWeight": 0.54,
+      "textures": {
+        "cloak": "./assets/nb3_layers/abyss_horn/cloak.webp",
+        "halo": "./assets/nb3_layers/abyss_horn/halo.webp",
+        "ribbon": "./assets/nb3_layers/abyss_horn/ribbon.webp"
+      }
+    },
+    {
+      "id": "moon_chaser",
+      "name": "逐月银辉",
+      "enName": "Silver Crescent",
+      "accent": "#6AB8E6",
+      "haloSpeed": -0.2,
+      "clothStiff": 0.46,
+      "clothWeight": 0.36,
+      "textures": {
+        "cloak": "./assets/nb3_layers/moon_chaser/cloak.webp",
+        "halo": "./assets/nb3_layers/moon_chaser/halo.webp",
+        "ribbon": "./assets/nb3_layers/moon_chaser/ribbon.webp"
+      }
+    },
+    {
+      "id": "eclipse_oath",
+      "name": "蚀日圣卫",
+      "enName": "Solar Eclipse",
+      "accent": "#E5B242",
+      "haloSpeed": 0.16,
+      "clothStiff": 0.58,
+      "clothWeight": 0.48,
+      "textures": {
+        "cloak": "./assets/nb3_layers/eclipse_oath/cloak.webp",
+        "halo": "./assets/nb3_layers/eclipse_oath/halo.webp",
+        "ribbon": "./assets/nb3_layers/eclipse_oath/ribbon.webp"
+      }
+    },
+    {
+      "id": "void_oracle",
+      "name": "渊语星纹",
+      "enName": "Arcane Starlight",
+      "accent": "#A358EE",
+      "haloSpeed": 0.25,
+      "clothStiff": 0.48,
+      "clothWeight": 0.38,
+      "textures": {
+        "cloak": "./assets/nb3_layers/void_oracle/cloak.webp",
+        "halo": "./assets/nb3_layers/void_oracle/halo.webp",
+        "ribbon": "./assets/nb3_layers/void_oracle/ribbon.webp"
+      }
+    },
+    {
+      "id": "crimson_thorn",
+      "name": "赤棘王座",
+      "enName": "Crimson Briar",
+      "accent": "#D63644",
+      "haloSpeed": -0.24,
+      "clothStiff": 0.5,
+      "clothWeight": 0.4,
+      "textures": {
+        "cloak": "./assets/nb3_layers/crimson_thorn/cloak.webp",
+        "halo": "./assets/nb3_layers/crimson_thorn/halo.webp",
+        "ribbon": "./assets/nb3_layers/crimson_thorn/ribbon.webp"
+      }
+    }
+  ]
+}

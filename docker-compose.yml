@@ -1,0 +1,10 @@
+services:
+  demo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: nb3-cloth-physics-demo:latest
+    container_name: nb3-cloth-physics-demo
+    ports:
+      - "${PORT:-8080}:80"
+    restart: unless-stopped
